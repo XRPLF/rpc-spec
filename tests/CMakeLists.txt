@@ -8,6 +8,7 @@ add_executable(
     rpcspec_tests
     admissionspec/ConnectionLimiterTests.cpp
     admissionspec/JsonVisitorTests.cpp
+    admissionspec/ObligationsTests.cpp
     admissionspec/PassthroughVisitorTests.cpp
     admissionspec/PipelineTests.cpp
     admissionspec/RepeatedCapsCheckTests.cpp

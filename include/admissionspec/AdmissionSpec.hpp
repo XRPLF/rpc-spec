@@ -4,6 +4,7 @@
 #include <admissionspec/AdmissionDecision.hpp>
 #include <admissionspec/ConnectionView.hpp>
 #include <admissionspec/FrameInfo.hpp>
+#include <admissionspec/Obligations.hpp>
 #include <admissionspec/PenaltyClass.hpp>
 #include <admissionspec/ResolvedTunables.hpp>
 #include <admissionspec/Rule.hpp>
@@ -47,7 +48,9 @@ struct NoHook
  *   send it,
  *   a required feature, whether older releases relay it as received, and repeated-field caps;
  * - optionally, a check: a callable invoked with each @ref VisitEvent while the payload is walked,
- *   which keeps any state it needs and may refuse the message before it is parsed.
+ *   which keeps any state it needs and may refuse the message before it is parsed;
+ * - the duties the type's handler owes beyond @ref Admitted, which every spec owes (see
+ *   @ref withObligations and Discharge.hpp).
  *
  * A spec is built at compile time and lives as a @c static @c constexpr object.
  *
@@ -74,7 +77,23 @@ struct NoHook
  * @ref admitBody runs the check while a walker reads the payload, and both charge a host-supplied
  * @ref ChargeSink.
  */
-template <typename T, typename TunablesTuple, typename Check = NoHook>
+template <typename T, typename TunablesTuple, typename Check = NoHook, typename Duties = DutyList<>>
+class AdmissionSpec;
+
+namespace detail {
+
+template <typename List>
+struct WithAdmitted;
+
+template <typename... Duties>
+struct WithAdmitted<DutyList<Duties...>>
+{
+    using type = DutyList<Admitted, Duties...>;
+};
+
+}  // namespace detail
+
+template <typename T, typename TunablesTuple, typename Check, typename Duties>
 class AdmissionSpec
 {
     TunablesTuple tunables_;
@@ -91,6 +110,12 @@ public:
      * @brief The resolved tunable bag this spec evaluates against.
      */
     using Resolved = ResolvedTunablesOfT<TunablesTuple>;
+
+    /**
+     * @brief Every duty the type's handler owes: @ref Admitted, then those @ref withObligations
+     * declared.
+     */
+    using Obligations = detail::WithAdmitted<Duties>::type;
 
     /**
      * @brief Construct a @ref AdmissionSpec.
@@ -116,7 +141,30 @@ public:
     [[nodiscard]] consteval auto
     withCheck(C check) const
     {
-        return AdmissionSpec<T, TunablesTuple, C>{tunables_, check, attributes_};
+        return AdmissionSpec<T, TunablesTuple, C, Duties>{tunables_, check, attributes_};
+    }
+
+    /**
+     * @brief Declare the duties the type's handler owes beyond @ref Admitted; returns the updated
+     * spec.
+     *
+     * Each duty is a tag type (see @ref DutyList). A handler reached through @ref discharge must
+     * take a proof of each, and a helper that issues a proof, such as @ref QueueSlots, compiles
+     * only for a type whose spec declares its duty.
+     *
+     * @tparam Ds The duties, each at most once.
+     * @return A copy of this spec owing @p Ds.
+     */
+    template <typename... Ds>
+        requires DistinctDuties<Admitted, Ds...>
+    [[nodiscard]] consteval auto
+    withObligations() const
+    {
+        return AdmissionSpec<T, TunablesTuple, Check, DutyList<Ds...>>{
+            tunables_,
+            check_,
+            attributes_,
+        };
     }
 
     /**
