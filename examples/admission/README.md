@@ -6,7 +6,7 @@ This example runs one node's two inbound paths through the admission framework i
 - **Protobuf peer frames** from a small, made-up gossip protocol (`gossip.proto`).
 - **JSON RPC requests** to the same node's endpoint.
 
-Both paths use the same spec type, the same three stages, the same refusal rules and penalty
+Both paths use the same spec type, the same four stages, the same refusal rules and penalty
 classes, and the same sinks. They differ only in how a message is named, which walker reads the
 body, and what "privileged" means.
 
@@ -28,13 +28,13 @@ build/Release/examples/admission/rpcspec_admission_example
 | `RpcSpecs.hpp` | One spec per RPC method, attached to the example's own request types through `admissionSpec` overloads (the route for types you own), and the `RpcSpecs` registry. |
 | `ReputationSink.hpp` | The node's lasting record of a sender, a `ChargeSink` whose fees are fixed in code. |
 | `Receipt.hpp` | What became of one message. |
-| `GossipHost.hpp` | The peer receive path: framing, the stages, closing a connection. |
+| `GossipHost.hpp` | The peer receive path: framing, the stages, the handlers and their proofs, closing a connection. |
 | `RpcHost.hpp` | The RPC request path: the method from the path, the stages, error responses. |
 | `main.cpp` | Feeds both paths a script of messages and prints a receipt for each. |
 
 ## 1. Declaring a policy: specs
 
-A spec is the whole admission policy of one message type. It has three parts.
+A spec is the whole admission policy of one message type. It has four parts.
 
 - **Tunables.** These are named values that configuration may override.
   - `max_payload_bytes` and `size_ramp` are required in every spec. The first caps both declared
@@ -48,6 +48,9 @@ A spec is the whole admission policy of one message type. It has three parts.
   - caps on repeated fields.
 - **A check**, optionally. It sees every value as the payload is walked, for rules a cap cannot
   state.
+- **Obligations**, optionally. These are the duties the type's handler owes beyond admission,
+  which every spec owes. `Inventory` declares `HoldsQueueSlot`, because its handler queues work
+  (see [stage 4](#stage-4-the-handler-and-its-duties)).
 
 The protobuf side, from `GossipSpecs.hpp`:
 
@@ -94,7 +97,7 @@ whose spec governs it.
 
 ## 2. What the host supplies
 
-The framework holds no state and closes nothing. The host supplies four things.
+The framework holds no state and closes nothing. The host supplies five things.
 
 1. **A `ConnectionView`.** This is what the stages may ask about the sender:
    - `privileged()`: trusted for a peer, the admin role for a client;
@@ -112,10 +115,12 @@ The framework holds no state and closes nothing. The host supplies four things.
 3. **Framing.** This means finding the type and the declared size before reading the body: a
    frame header for a peer, the request path and Content-Length for RPC.
 4. **What to do at `Standing::Drop`.**
+5. **Handlers.** Each takes a proof of every duty its type's spec lists. The host also supplies a
+   queue for each type that owes `HoldsQueueSlot`, and the issuer of each duty it declares itself.
 
-## 3. The three stages
+## 3. The four stages
 
-Each message passes through up to three stages. Both hosts follow the same order.
+Each message passes through up to four stages. Both hosts follow the same order.
 
 ### Stage 1: the header (`admitHeader<T>`)
 
@@ -141,7 +146,8 @@ A type the registry does not know never reaches a spec. The host refuses it itse
 **An admitted message can still leave the sender at Drop.** In the run below, Peer C's 6th ping
 and Client F's 2nd request are admitted, but their charge takes the token bucket past what it
 holds. Each host checks the returned `standing` and refuses them (`Rule::Sender`). A host that only
-looked at the decision would serve them anyway.
+looked at the decision would serve them anyway. The body stage makes that mistake hard to write: it
+issues no proof of admission for such a message, so its handler cannot be called (see stage 4).
 
 ### Stage 2: the body walk (`admitBody<T>(walker, ...)`)
 
@@ -177,6 +183,36 @@ Only now is the message built: `ParseFromArray` for protobuf, `boost::json::pars
 protobuf walker is held to accepting exactly what libprotobuf's parser accepts by a differential
 test, so a payload cannot mean one thing to admission and another to the parse. The handler then
 enforces whatever needs state, such as whether a reply answers a request this node made.
+
+### Stage 4: the handler and its duties
+
+A spec can say what a handler must do before it runs, and the compiler holds the host to it.
+
+- **Duties.** A duty is a tag type, such as `HoldsQueueSlot`: queued work holds one of a capped
+  number of slots. Every spec owes `Admitted`, and lists any others with `withObligations`. A host
+  declares its own duties for work only it can do, such as checking that a reply answers a request
+  it made.
+- **Proofs.** Each duty names a proof type that only one issuer can make:
+  - `admitBody` issues the proof of `Admitted`, in `BodyResult::admitted`. It is absent when the
+    message was refused, or admitted but left its sender at `Standing::Drop`.
+  - `QueueSlots<T>::reserve` issues a `Lease`, the proof of `HoldsQueueSlot`. It takes the slot in
+    one atomic step and gives it back when the lease is destroyed.
+- **Handlers.** Each handler takes one proof of each duty as a parameter, so it cannot be called
+  before the duty is met. `discharge<T>(handler, message, proofs...)` also refuses to compile
+  unless the proofs are exactly those the spec lists, in order.
+
+The gossip host shows the checks working together:
+- `Inventory`'s handler takes a lease and puts the inventory in a queue of at most 4.
+- If the spec stopped declaring `HoldsQueueSlot`, `QueueSlots<gossip::Inventory>` would not compile.
+- If another spec started declaring it, the host would not compile until it added a queue for that
+  type.
+
+The RPC host takes the proof the same way, so a request whose charge left its client at Drop is
+refused at the body stage too.
+
+Proofs check only order. Whether a charge is right, or a queue's cap is low enough, still needs
+tests. `RisingCharge` covers one such case by construction: a charge for one message that can only
+rise. A cheap fault found after a costly one cannot lower what the sender pays.
 
 ## 4. The run, line by line
 

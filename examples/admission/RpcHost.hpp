@@ -15,8 +15,10 @@
 #include <admissionspec/AdmissionDecision.hpp>
 #include <admissionspec/AllSinks.hpp>
 #include <admissionspec/ConnectionView.hpp>
+#include <admissionspec/Discharge.hpp>
 #include <admissionspec/FrameInfo.hpp>
 #include <admissionspec/JsonVisitor.hpp>
+#include <admissionspec/Obligations.hpp>
 #include <admissionspec/PenaltyClass.hpp>
 #include <admissionspec/PenaltyCosts.hpp>
 #include <admissionspec/Pipeline.hpp>
@@ -32,6 +34,7 @@
 #include <cstdint>
 #include <span>
 #include <string_view>
+#include <utility>
 
 namespace example {
 
@@ -135,7 +138,7 @@ public:
 
                 // Stage 2: walk the JSON without building a document. Containers nested deeper
                 // than 8 are refused as malformed.
-                auto const walked = admission::spec::admitBody<T>(
+                auto walked = admission::spec::admitBody<T>(
                     admission::spec::jsonVisitor(
                         bytes, admission::spec::VisitJsonOptions{.maxDepth = 8}),
                     client_,
@@ -144,10 +147,15 @@ public:
                 {
                     return refuse("body", walked.decision);
                 }
+                // Admitted, but its charge took a sink to Drop: no proof of admission is issued.
+                if (not walked.admitted)
+                {
+                    return refuse("body", kOverLimit);
+                }
 
                 // Stage 3: build the document, now that the walk has shown it is within limits.
                 auto ec = boost::system::error_code{};
-                [[maybe_unused]] auto const document = boost::json::parse(body, ec);
+                auto const document = boost::json::parse(body, ec);
                 if (ec)
                 {
                     // The walk refuses everything the parser does, so this does not happen.
@@ -157,7 +165,15 @@ public:
                         .rule = admission::spec::Rule::Malformed,
                         .reason = "did not parse"};
                 }
-                return Receipt{.outcome = Receipt::Outcome::Handled, .stage = "body"};
+
+                // The handler takes the proof of admission, so only an admitted request reaches it.
+                return admission::spec::discharge<T>(
+                    [](boost::json::value const&,
+                       admission::spec::ProofOf<admission::spec::Admitted, T>) {
+                        return Receipt{.outcome = Receipt::Outcome::Handled, .stage = "body"};
+                    },
+                    document,
+                    std::move(*walked.admitted));
             },
             [&] {
                 // methodFor names only methods the registry holds, so this does not happen.

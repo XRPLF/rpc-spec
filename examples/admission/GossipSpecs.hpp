@@ -12,6 +12,7 @@
 #include <admissionspec/AdmissionSpec.hpp>
 #include <admissionspec/ConnectionView.hpp>
 #include <admissionspec/PenaltyClass.hpp>
+#include <admissionspec/QueueSlots.hpp>
 #include <admissionspec/RepeatedCaps.hpp>
 #include <admissionspec/Rule.hpp>
 #include <admissionspec/SizeCostRamp.hpp>
@@ -62,7 +63,9 @@ struct AdmissionTraits<gossip::Ping>
 
 // An inventory lists up to 256 hashes, each a full hash: a shorter entry could only pad out the
 // count. Larger inventories cost more to admit. Older releases forward an inventory as they
-// received it, so a refusal costs only a trivial penalty: the sender may be an honest relay.
+// received it, so a refusal costs only a trivial penalty: the sender may be an honest relay. Its
+// handler queues the lookups for later, so it owes HoldsQueueSlot: each queued inventory holds one
+// of a capped number of slots.
 template <>
 struct AdmissionTraits<gossip::Inventory>
 {
@@ -83,7 +86,8 @@ struct AdmissionTraits<gossip::Inventory>
                  .repeated = repeatedCaps(
                      {{.fieldNumber = gossip::Inventory::kHashesFieldNumber,
                        .maxEntries = 256,
-                       .minEntryBytes = example::kHashBytes}})});
+                       .minEntryBytes = example::kHashBytes}})})
+            .withObligations<HoldsQueueSlot>();
     }
 };
 

@@ -8,17 +8,22 @@
 // - where charges go (ReputationSink, the node's lasting record of a peer, combined with a
 //   TokenBucketSink that limits how fast one connection may send);
 // - the framing: reading a frame's header, skipping a refused payload, parsing an admitted one;
-// - what to do about a sender at Drop.
+// - what to do about a sender at Drop;
+// - a handler for each type, which takes a proof of every duty the type's spec lists, and the
+//   queue whose slots an inventory's handler owes.
 
 #include <admissionspec/AdmissionDecision.hpp>
 #include <admissionspec/AllSinks.hpp>
 #include <admissionspec/ChargeSink.hpp>
 #include <admissionspec/ConnectionView.hpp>
+#include <admissionspec/Discharge.hpp>
 #include <admissionspec/FrameInfo.hpp>
+#include <admissionspec/Obligations.hpp>
 #include <admissionspec/PenaltyClass.hpp>
 #include <admissionspec/PenaltyCosts.hpp>
 #include <admissionspec/Pipeline.hpp>
 #include <admissionspec/ProtobufPrescan.hpp>
+#include <admissionspec/QueueSlots.hpp>
 #include <admissionspec/Rule.hpp>
 #include <admissionspec/Standing.hpp>
 #include <admissionspec/TokenBucket.hpp>
@@ -37,6 +42,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -117,11 +123,31 @@ class GossipHost
         "sender is over its limit",
         admission::spec::PenaltyClass::None);
 
+    // An admitted message whose handler's queue is full.
+    static constexpr auto kQueueFull = admission::spec::AdmissionDecision::drop(
+        admission::spec::Rule::Sender,
+        "too much of its work is queued",
+        admission::spec::PenaltyClass::None);
+
+    // How many inventories may wait in the queue at once.
+    static constexpr int32_t kMaxQueuedInventories{4};
+
+    // An inventory waiting for its lookups, holding its slot.
+    struct QueuedInventory
+    {
+        gossip::Inventory message;
+        admission::spec::ProofOf<admission::spec::HoldsQueueSlot, gossip::Inventory> slot;
+    };
+
     PeerConnection connection_;
     ReputationSink reputation_;
     admission::spec::TokenBucket bucket_;
     bool closed_{};
     std::vector<std::string> handled_;
+    // One queue per type whose spec owes HoldsQueueSlot. A type that adds the duty without a queue
+    // here does not compile.
+    std::tuple<admission::spec::QueueSlots<gossip::Inventory>> queues_;
+    std::vector<QueuedInventory> queued_;
 
 public:
     /**
@@ -149,6 +175,9 @@ public:
         {
             return {.outcome = Receipt::Outcome::Closed, .stage = "closed"};
         }
+        // A real host runs queued work on its own threads. Here it runs before the next frame, and
+        // each inventory's slot comes back as it finishes.
+        queued_.clear();
         if (bytes.size() < kHeaderBytes)
         {
             return close("header", admission::spec::Rule::Malformed, "truncated header");
@@ -205,7 +234,7 @@ public:
             [&]<class T> {
                 auto stream = google::protobuf::io::ArrayInputStream{
                     payload.data(), static_cast<int>(payload.size()), pieceBytes};
-                auto const body = admission::spec::admitBody<T>(
+                auto body = admission::spec::admitBody<T>(
                     admission::spec::protobufVisitor<T>(stream, payload.size()),
                     connection_,
                     sinks);
@@ -213,7 +242,8 @@ public:
                 {
                     return refuse("body", body.decision);
                 }
-                if (body.standing == admission::spec::Standing::Drop)
+                // Admitted, but its charge took a sink to Drop: no proof of admission is issued.
+                if (not body.admitted)
                 {
                     return refuse("body", kOverLimit);
                 }
@@ -225,8 +255,28 @@ public:
                     // The walk accepts exactly what the parser does, so this does not happen.
                     return close("parse", admission::spec::Rule::Malformed, "did not parse");
                 }
-                handled_.push_back(std::string{T::GetDescriptor()->name()});
-                return Receipt{.outcome = Receipt::Outcome::Handled, .stage = "body"};
+
+                // Stage 4: the handler, with a proof of each duty the type's spec lists. A missing
+                // proof does not compile.
+                auto const handler = [this](auto message, auto... proofs) {
+                    return handle(std::move(message), std::move(proofs)...);
+                };
+                if constexpr (admission::spec::owes<T, admission::spec::HoldsQueueSlot>())
+                {
+                    auto slot = std::get<admission::spec::QueueSlots<T>>(queues_).reserve(
+                        kMaxQueuedInventories);
+                    if (not slot)
+                    {
+                        return refuse("queue", kQueueFull);
+                    }
+                    return admission::spec::discharge<T>(
+                        handler, std::move(message), std::move(*body.admitted), std::move(*slot));
+                }
+                else
+                {
+                    return admission::spec::discharge<T>(
+                        handler, std::move(message), std::move(*body.admitted));
+                }
             },
             [&] {
                 return close("body", admission::spec::Rule::Malformed, "unknown past its header");
@@ -252,6 +302,27 @@ public:
     }
 
 private:
+    // A type that owes only Admitted is handled at once.
+    template <typename T>
+    Receipt
+    handle(T const&, admission::spec::ProofOf<admission::spec::Admitted, T>)
+    {
+        handled_.push_back(std::string{T::GetDescriptor()->name()});
+        return {.outcome = Receipt::Outcome::Handled, .stage = "body"};
+    }
+
+    // An inventory's lookups wait in the queue, each holding its slot until it is done.
+    Receipt
+    handle(
+        gossip::Inventory message,
+        admission::spec::ProofOf<admission::spec::Admitted, gossip::Inventory>,
+        admission::spec::ProofOf<admission::spec::HoldsQueueSlot, gossip::Inventory> slot)
+    {
+        handled_.push_back(std::string{gossip::Inventory::GetDescriptor()->name()});
+        queued_.push_back({.message = std::move(message), .slot = std::move(slot)});
+        return {.outcome = Receipt::Outcome::Handled, .stage = "body"};
+    }
+
     // The bucket only limits flow: running out refuses messages, but only the lasting record
     // reaching Drop, or a payload that cannot be read, closes the connection.
     Receipt
