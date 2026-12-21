@@ -11,6 +11,7 @@
 #include <xrpl_mock.hpp>
 
 #include <array>
+#include <format>
 #include <string>
 #include <variant>
 
@@ -72,5 +73,32 @@ TEST(LedgerEntrySpecClio, conflicting_aliases_are_rejected)
         EXPECT_EQ(
             result.error(),
             (rpc::Status{rpc::XrpldError::RpcInvalidParams, "Too many fields provided."}));
+    }
+}
+
+TEST(LedgerEntrySpecClio, fixed_locators_accept_true_and_reject_false)
+{
+    for (auto const* field : {"amendments", "fee", "hashes", "nunl"})
+    {
+        SCOPED_TRACE(field);
+        auto const accepted = parse(
+            std::format(
+                R"JSON({{
+                    "{}": true
+                }})JSON",
+                field));
+        EXPECT_TRUE(accepted.has_value());
+
+        auto const rejected = parse(
+            std::format(
+                R"JSON({{
+                    "{}": false
+                }})JSON",
+                field));
+        ASSERT_FALSE(rejected.has_value());
+        EXPECT_EQ(
+            rejected.error(),
+            (rpc::Status{
+                rpc::XrpldError::RpcInvalidParams, rpc::expectedFieldMessage(field, "true")}));
     }
 }

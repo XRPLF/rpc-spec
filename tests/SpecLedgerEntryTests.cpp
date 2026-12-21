@@ -465,6 +465,44 @@ TEST(LedgerEntrySpec, sponsorship_malformed_sponsor_returns_error)
     EXPECT_FALSE(result.has_value());
 }
 
+TEST(LedgerEntrySpec, fixed_locators_accept_true)
+{
+    for (auto const* field : {"amendments", "fee", "hashes", "nunl"})
+    {
+        SCOPED_TRACE(field);
+        auto const result = parse(std::format(R"JSON({{"{}": true}})JSON", field));
+        ASSERT_TRUE(result.has_value());
+    }
+    auto const result = parse(R"JSON({"amendments": true})JSON");
+    ASSERT_TRUE(result->amendments.has_value());
+    EXPECT_EQ(*result->amendments, (std::variant<xrpl::uint256, bool>{true}));
+}
+
+TEST(LedgerEntrySpec, fixed_locators_reject_false)
+{
+    for (auto const* field : {"amendments", "fee", "hashes", "nunl"})
+    {
+        SCOPED_TRACE(field);
+        auto const result = parse(std::format(R"JSON({{"{}": false}})JSON", field));
+        ASSERT_FALSE(result.has_value());
+        EXPECT_EQ(
+            result.error(),
+            (rpc::Status{
+                rpc::XrpldError::RpcInvalidParams, rpc::expectedFieldMessage(field, "true")}));
+    }
+}
+
+TEST(LedgerEntrySpec, fixed_locators_keep_hex_arm)
+{
+    auto const result = parse(std::format(R"JSON({{"fee": "{}"}})JSON", kHex64));
+    ASSERT_TRUE(result.has_value());
+    ASSERT_TRUE(result->fee.has_value());
+
+    xrpl::uint256 expected;
+    ASSERT_TRUE(expected.parseHex(kHex64));
+    EXPECT_EQ(*result->fee, (std::variant<xrpl::uint256, bool>{expected}));
+}
+
 TEST(LedgerEntryDump, all_fields_visible)
 {
     std::ostringstream oss;

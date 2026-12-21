@@ -421,22 +421,22 @@ struct Input
     /**
      * @brief Value of the `amendments` request field.
      */
-    std::optional<xrpl::uint256> amendments;
+    std::optional<std::variant<xrpl::uint256, bool>> amendments;
 
     /**
      * @brief Value of the `fee` request field.
      */
-    std::optional<xrpl::uint256> fee;
+    std::optional<std::variant<xrpl::uint256, bool>> fee;
 
     /**
      * @brief Value of the `hashes` request field.
      */
-    std::optional<xrpl::uint256> hashes;
+    std::optional<std::variant<xrpl::uint256, bool>> hashes;
 
     /**
      * @brief Value of the `nunl` request field.
      */
-    std::optional<xrpl::uint256> nunl;
+    std::optional<std::variant<xrpl::uint256, bool>> nunl;
 
     /**
      * @brief Value of the `account_root` request field.
