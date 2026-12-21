@@ -57,6 +57,17 @@ inline constexpr auto kMalformedRequestHexStringValidator =
     withCustomError(uint256Hex, rpc::kMalformedRequest);
 
 /**
+ * @brief Validator for a fixed-location locator given as a boolean: only `true` names the entry.
+ */
+inline constexpr auto kFixedLocatorBoolValidator =
+    CustomValidator{[](auto const& fieldView) -> MaybeError {
+        if (fieldView.asBool())
+            return {};
+        return std::unexpected{rpc::Status{
+            rpc::XrpldError::RpcInvalidParams, rpc::expectedFieldMessage(fieldView.key(), "true")}};
+    }};
+
+/**
  * @brief Validator for the malformed request int field.
  */
 inline constexpr auto kMalformedRequestIntValidator =
@@ -635,6 +646,40 @@ struct OracleConverter
 };
 
 /**
+ * @brief Converts a fixed-location locator (amendments, fee, hashes, nunl) into its strongly-typed
+ * value.
+ */
+struct FixedLocatorConverter
+{
+    /**
+     * @brief Identifier for this item in the schema dump ("fixed_locator").
+     */
+    static constexpr std::string_view kName = "fixed_locator";
+
+    /**
+     * @brief The value this converter produces (`std::variant<xrpl::uint256, bool>`).
+     */
+    using ValueType = std::variant<xrpl::uint256, bool>;
+
+    /**
+     * @brief Validate the field and produce its strongly-typed value.
+     *
+     * @tparam View The field-view type supplied by the backend.
+     * @param fieldView The field to read.
+     * @return The converted value, or a Status describing the failure.
+     */
+    template <SomeFieldView View>
+    [[nodiscard]] Parsed<ValueType>
+    parse(View const& fieldView) const
+    {
+        if (fieldView.isBool())
+            return ValueType{fieldView.asBool()};
+        return ValueType{
+            rpc::spec::detail::uint256FromValidated(std::string{fieldView.asString()})};
+    }
+};
+
+/**
  * @brief Converts the credential field into its strongly-typed value.
  */
 struct CredentialConverter
@@ -952,6 +997,11 @@ inline constexpr auto ammConv = AmmConverter{};
 inline constexpr auto oracleConv = OracleConverter{};
 
 /**
+ * @brief Converter instance: fixed-location locator.
+ */
+inline constexpr auto fixedLocatorConv = FixedLocatorConverter{};
+
+/**
  * @brief Converter instance: credential.
  */
 inline constexpr auto credentialConv = CredentialConverter{};
@@ -1255,11 +1305,35 @@ inline constexpr auto kInputSpec = spec<Input>(
                 withCustomError(required, rpc::kMalformedRequest),
                 withCustomError(accountBase58, rpc::kMalformedAddress)))),
         sponsorshipConv),
-    field("amendments", &Input::amendments, kMalformedRequestHexStringValidator, asUint256),
-    field("fee", &Input::fee, kMalformedRequestHexStringValidator, asUint256),
-    field("hashes", &Input::hashes, kMalformedRequestHexStringValidator, asUint256),
+    field(
+        "amendments",
+        &Input::amendments,
+        withCustomError(type<std::string, bool>, rpc::kMalformedRequest),
+        ifType<std::string>(kMalformedRequestHexStringValidator),
+        ifType<bool>(kFixedLocatorBoolValidator),
+        fixedLocatorConv),
+    field(
+        "fee",
+        &Input::fee,
+        withCustomError(type<std::string, bool>, rpc::kMalformedRequest),
+        ifType<std::string>(kMalformedRequestHexStringValidator),
+        ifType<bool>(kFixedLocatorBoolValidator),
+        fixedLocatorConv),
+    field(
+        "hashes",
+        &Input::hashes,
+        withCustomError(type<std::string, bool>, rpc::kMalformedRequest),
+        ifType<std::string>(kMalformedRequestHexStringValidator),
+        ifType<bool>(kFixedLocatorBoolValidator),
+        fixedLocatorConv),
     field("nft_offer", &Input::nftOffer, kMalformedRequestHexStringValidator, asUint256),
-    field("nunl", &Input::nunl, kMalformedRequestHexStringValidator, asUint256),
+    field(
+        "nunl",
+        &Input::nunl,
+        withCustomError(type<std::string, bool>, rpc::kMalformedRequest),
+        ifType<std::string>(kMalformedRequestHexStringValidator),
+        ifType<bool>(kFixedLocatorBoolValidator),
+        fixedLocatorConv),
     field("signer_list", &Input::signerList, kMalformedRequestHexStringValidator, asUint256),
     field("ledger", deprecated),
     field("include_deleted", &Input::includeDeleted, type<bool>, jsonBool));
