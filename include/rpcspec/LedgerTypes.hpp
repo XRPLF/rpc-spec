@@ -71,9 +71,9 @@ inline constexpr auto kLedgerTypesTable = std::to_array<LedgerTypeEntry>({
     {.name = "DID",                             .rpcName = "did",                                  .type = xrpl::ltDID,                                   .category = LedgerCategory::AccountOwned},
     {.name = "Oracle",                          .rpcName = "oracle",                               .type = xrpl::ltORACLE,                                .category = LedgerCategory::AccountOwned},
     {.name = "Credential",                      .rpcName = "credential",                           .type = xrpl::ltCREDENTIAL,                            .category = LedgerCategory::AccountOwned},
-    {.name = "Vault",                           .rpcName = "vault",                                .type = xrpl::ltVAULT,                                 .category = LedgerCategory::AccountOwned},
+    {.name = "Vault",                           .rpcName = "vault",                                .type = xrpl::ltVAULT,                                 .category = LedgerCategory::DeletionBlocker},
     // loan broker is a pseudo-account object, like AMM and Vault
-    {.name = "LoanBroker",                      .rpcName = "loan_broker",                          .type = xrpl::ltLOAN_BROKER,                           .category = LedgerCategory::AccountOwned},
+    {.name = "LoanBroker",                      .rpcName = "loan_broker",                          .type = xrpl::ltLOAN_BROKER,                           .category = LedgerCategory::DeletionBlocker},
     {.name = "Loan",                            .rpcName = "loan",                                 .type = xrpl::ltLOAN,                                  .category = LedgerCategory::DeletionBlocker},
     {.name = "NegativeUNL",                     .rpcName = "nunl",                                 .type = xrpl::ltNEGATIVE_UNL,                          .category = LedgerCategory::Chain},
     {.name = "MPTokenIssuance",                 .rpcName = "mpt_issuance",                         .type = xrpl::ltMPTOKEN_ISSUANCE,                      .category = LedgerCategory::DeletionBlocker},

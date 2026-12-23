@@ -66,6 +66,21 @@ TEST(RpcSpec, sponsorship_is_a_registered_deletion_blocker)
     EXPECT_EQ(it->category, rpc::spec::LedgerCategory::DeletionBlocker);
 }
 
+TEST(RpcSpec, vault_and_loan_broker_are_deletion_blockers)
+{
+    constexpr auto& table = rpc::spec::kLedgerTypesTable;
+
+    for (auto const rpcName : {"vault", "loan_broker"})
+    {
+        auto const it = std::ranges::find_if(
+            table, [&](auto const& fieldView) { return fieldView.rpcName == rpcName; });
+        ASSERT_NE(it, table.end()) << rpcName;
+        // Neither type is in AccountDelete's nonObligationDeleter allowlist, so an owned
+        // Vault or LoanBroker blocks account deletion. See XRPLF/clio#3216.
+        EXPECT_EQ(it->category, rpc::spec::LedgerCategory::DeletionBlocker) << rpcName;
+    }
+}
+
 TEST(RpcSpec, deletion_blockers_present)
 {
     constexpr auto& table = rpc::spec::kLedgerTypesTable;
